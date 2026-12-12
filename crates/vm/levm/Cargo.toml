@@ -22,6 +22,7 @@ malachite = "0.6.1"
 strum = { version = "0.27.1", features = ["derive"] }
 rustc-hash.workspace = true
 rayon = { workspace = true, optional = true }
+fastfaest = { workspace = true, optional = true }
 
 libssz = { workspace = true }
 
@@ -44,6 +45,7 @@ risc0 = ["c-kzg"]
 zisk = []
 rayon = ["dep:rayon"]
 secp256k1 = ["rayon"]
+faest = ["dep:fastfaest"]
 
 [lints.rust]
 unsafe_code = "warn"

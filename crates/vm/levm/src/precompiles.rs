@@ -28,6 +28,16 @@ pub const SIZE_PRECOMPILES_PRE_CANCUN: u64 = 9;
 pub const SIZE_PRECOMPILES_CANCUN: u64 = 10;
 pub const SIZE_PRECOMPILES_PRAGUE: u64 = 17;
 
+#[cfg(feature = "faest")]
+pub const FAEST_VERIFY_PUBLIC_KEY_LENGTH: usize = fastfaest::PUBLIC_KEY_LENGTH_BYTES;
+#[cfg(feature = "faest")]
+pub const FAEST_VERIFY_MESSAGE_LENGTH: usize = 32;
+#[cfg(feature = "faest")]
+pub const FAEST_VERIFY_SIGNATURE_LENGTH: usize = fastfaest::SIGNATURE_LENGTH_BYTES;
+#[cfg(feature = "faest")]
+pub const FAEST_VERIFY_INPUT_LENGTH: usize =
+    FAEST_VERIFY_PUBLIC_KEY_LENGTH + FAEST_VERIFY_MESSAGE_LENGTH + FAEST_VERIFY_SIGNATURE_LENGTH;
+
 pub const BLS12_381_G1_MSM_PAIR_LENGTH: usize = 160;
 pub const BLS12_381_G2_MSM_PAIR_LENGTH: usize = 288;
 pub const BLS12_381_PAIRING_CHECK_PAIR_LENGTH: usize = 384;
@@ -227,6 +237,20 @@ pub const P256VERIFY: Precompile = Precompile {
     active_since_fork: Osaka,
 };
 
+pub const FAEST_VERIFY: Precompile = Precompile {
+    address: H160([
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x01, 0xfa,
+    ]),
+    name: "FAEST_VERIFY",
+    active_since_fork: Hegota,
+};
+
+#[cfg(feature = "faest")]
+pub const FEATURE_PRECOMPILES: [Precompile; 1] = [FAEST_VERIFY];
+#[cfg(not(feature = "faest"))]
+pub const FEATURE_PRECOMPILES: [Precompile; 0] = [];
+
 /// EXECUTE precompile address (0x0101) for Native Rollups (EIP-8079).
 /// Active only on L1 at or above `Fork::LStar`. The L1-only + LStar gate is
 /// enforced in `is_precompile` (the `matches!(vm_type, VMType::L1)` check);
@@ -269,6 +293,7 @@ pub const PRECOMPILES: [Precompile; 18] = [
 pub fn precompiles_for_fork(fork: Fork) -> impl Iterator<Item = Precompile> {
     PRECOMPILES
         .into_iter()
+        .chain(FEATURE_PRECOMPILES)
         .filter(move |precompile| precompile.active_since_fork <= fork)
 }
 
@@ -355,6 +380,11 @@ pub fn execute_precompile(
         precompiles
             [u16::from_be_bytes([P256VERIFY.address.0[18], P256VERIFY.address.0[19]]) as usize] =
             Some(p_256_verify as PrecompileFn);
+        #[cfg(feature = "faest")]
+        {
+            precompiles[u16::from_be_bytes([FAEST_VERIFY.address.0[18], FAEST_VERIFY.address.0[19]])
+                as usize] = Some(faest_verify as PrecompileFn);
+        }
         precompiles
     };
 
@@ -1069,6 +1099,39 @@ pub fn p_256_verify(
     // If the verification succeeds, returns 1 in a 32-bit big-endian format.
     // If the verification fails, returns an empty `Bytes` object.
     if success {
+        const RESULT: [u8; 32] = [
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 1,
+        ];
+        Ok(Bytes::from_static(&RESULT))
+    } else {
+        Ok(Bytes::new())
+    }
+}
+
+#[cfg(feature = "faest")]
+pub fn faest_verify(
+    calldata: &Bytes,
+    gas_remaining: &mut u64,
+    _fork: Fork,
+    _crypto: &dyn Crypto,
+) -> Result<Bytes, VMError> {
+    increase_precompile_consumed_gas(gas_cost::FAEST_VERIFY_COST, gas_remaining)
+        .map_err(|_| PrecompileError::NotEnoughGas)?;
+
+    if calldata.len() != FAEST_VERIFY_INPUT_LENGTH {
+        return Ok(Bytes::new());
+    }
+
+    let (public_key, rest) = calldata
+        .split_at_checked(FAEST_VERIFY_PUBLIC_KEY_LENGTH)
+        .ok_or(InternalError::Slicing)?;
+    let (message, signature) = rest
+        .split_at_checked(FAEST_VERIFY_MESSAGE_LENGTH)
+        .ok_or(InternalError::Slicing)?;
+    assert_eq!(signature.len(), FAEST_VERIFY_SIGNATURE_LENGTH);
+
+    if fastfaest::verify(public_key, message, signature) {
         const RESULT: [u8; 32] = [
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 1,
