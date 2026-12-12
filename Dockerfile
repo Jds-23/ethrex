@@ -47,8 +47,6 @@ COPY --link tooling/repl ./tooling/repl
 COPY --link tooling/monitor ./tooling/monitor
 COPY --link Cargo.toml Cargo.lock ./
 COPY --link .cargo ./.cargo
-COPY --link --from=fastfaest Cargo.toml /pq-work/Cargo.toml
-COPY --link --from=fastfaest bindings/rust/fastfaest /pq-work/bindings/rust/fastfaest
 
 RUN cargo chef prepare --recipe-path recipe.json
 
@@ -70,8 +68,6 @@ ENV VERGEN_GIT_BRANCH=$GIT_BRANCH \
     VERGEN_IDEMPOTENT=1
 
 COPY --from=planner --link /ethrex/recipe.json recipe.json
-COPY --link --from=fastfaest Cargo.toml /pq-work/Cargo.toml
-COPY --link --from=fastfaest bindings/rust/fastfaest /pq-work/bindings/rust/fastfaest
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \

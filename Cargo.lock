@@ -4701,6 +4701,7 @@ dependencies = [
 [[package]]
 name = "fastfaest"
 version = "0.1.0"
+source = "git+https://github.com/Jds-23/fastfaest?rev=0126acfca737b040b169f0caf5ab067584a0fad6#0126acfca737b040b169f0caf5ab067584a0fad6"
 dependencies = [
  "faest",
  "rand_core 0.10.1",
