@@ -1,0 +1,106 @@
+#!/bin/bash
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ETHREX_BIN="${ETHREX_BIN:-$REPO_DIR/target/release/ethrex}"
+BASE_GENESIS="$REPO_DIR/fixtures/genesis/l1-hegota.json"
+INPUTS="$REPO_DIR/scripts/check-slh-dsa-inputs.txt"
+HTTP_PORT="${HTTP_PORT:-18545}"
+AUTHRPC_PORT="${AUTHRPC_PORT:-18551}"
+RPC_URL="http://127.0.0.1:$HTTP_PORT"
+SLH_DSA_VERIFY_ADDRESS="0x00000000000000000000000000000000000001fb"
+SLH_DSA_VERIFY_COST=13000
+CALLER_ADDRESS="0x0000000000000000000000000000000000051d01"
+EMPTY_ACCOUNT_ADDRESS="0x000000000000000000000000000000000000dead"
+PUBLIC_KEY_LENGTH_BYTES=32
+MESSAGE_LENGTH_BYTES=32
+SIGNATURE_LENGTH_BYTES=7856
+INPUT_LENGTH_BYTES=$((PUBLIC_KEY_LENGTH_BYTES + MESSAGE_LENGTH_BYTES + SIGNATURE_LENGTH_BYTES))
+MESSAGE_HEX_OFFSET=$((2 + 2 * PUBLIC_KEY_LENGTH_BYTES))
+RUNTIME_PREFIX_LENGTH_BYTES=33
+VALID_OUTPUT="0x0000000000000000000000000000000000000000000000000000000000000001"
+EMPTY_OUTPUT="0x"
+STARTUP_ATTEMPTS=60
+
+WORK_DIR="$(mktemp -d)"
+LOG_FILE="$WORK_DIR/ethrex.log"
+GENESIS="$WORK_DIR/genesis.json"
+FIRST_INPUT="$(head -n 1 "$INPUTS" | cut -d ' ' -f 2)"
+
+RUNTIME_PREFIX="61$(printf '%04x' "$INPUT_LENGTH_BYTES")61$(printf '%04x' "$RUNTIME_PREFIX_LENGTH_BYTES")5f39"
+RUNTIME_PREFIX+="60205f61$(printf '%04x' "$INPUT_LENGTH_BYTES")5f61${SLH_DSA_VERIFY_ADDRESS: -4}5f35fa15601d5760205ff35b5f5ffd"
+[ "$(( ${#RUNTIME_PREFIX} / 2 ))" -eq "$RUNTIME_PREFIX_LENGTH_BYTES" ]
+jq --arg address "$CALLER_ADDRESS" --arg code "0x$RUNTIME_PREFIX${FIRST_INPUT#0x}" \
+  '.alloc[$address] = {"balance": "0x0", "code": $code}' "$BASE_GENESIS" >"$GENESIS"
+
+"$ETHREX_BIN" --network "$GENESIS" --datadir "$WORK_DIR/db" \
+  --http.port "$HTTP_PORT" --authrpc.port "$AUTHRPC_PORT" --p2p.disabled >"$LOG_FILE" 2>&1 &
+ETHREX_PID=$!
+trap 'kill "$ETHREX_PID" 2>/dev/null || true; wait "$ETHREX_PID" 2>/dev/null || true; rm -rf "$WORK_DIR"' EXIT
+
+for _ in $(seq "$STARTUP_ATTEMPTS"); do
+  if cast chain-id --rpc-url "$RPC_URL" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+cast chain-id --rpc-url "$RPC_URL" >/dev/null
+
+FAILURES=0
+expect() {
+  local label="$1" expected="$2" actual="$3"
+  if [ "$actual" = "$expected" ]; then
+    echo "ok   $label -> $actual"
+  else
+    echo "FAIL $label -> $actual (expected $expected)"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+
+call_slh_dsa_verify() {
+  cast call --rpc-url "$RPC_URL" "$SLH_DSA_VERIFY_ADDRESS" "$1" 2>/dev/null
+}
+
+ETH_CONFIG="$(cast rpc --rpc-url "$RPC_URL" eth_config)"
+expect "eth_config current fork lists SLH_DSA_VERIFY" "$SLH_DSA_VERIFY_ADDRESS" \
+  "$(jq -r '.current.precompiles.SLH_DSA_VERIFY // "missing"' <<<"$ETH_CONFIG" | tr '[:upper:]' '[:lower:]')"
+
+while read -r COUNT INPUT; do
+  [ "$(( (${#INPUT} - 2) / 2 ))" -eq "$INPUT_LENGTH_BYTES" ]
+  expect "fixture $COUNT valid" "$VALID_OUTPUT" "$(call_slh_dsa_verify "$INPUT")"
+  LAST_BYTE="${INPUT: -2}"
+  FLIPPED_BYTE="$(printf '%02x' $(( 0x$LAST_BYTE ^ 0x01 )))"
+  expect "fixture $COUNT flipped signature byte" "$EMPTY_OUTPUT" \
+    "$(call_slh_dsa_verify "${INPUT%??}$FLIPPED_BYTE")"
+  MESSAGE_BYTE="${INPUT:$MESSAGE_HEX_OFFSET:2}"
+  FLIPPED_MESSAGE_BYTE="$(printf '%02x' $(( 0x$MESSAGE_BYTE ^ 0x01 )))"
+  expect "fixture $COUNT flipped message byte" "$EMPTY_OUTPUT" \
+    "$(call_slh_dsa_verify "${INPUT:0:$MESSAGE_HEX_OFFSET}$FLIPPED_MESSAGE_BYTE${INPUT:$((MESSAGE_HEX_OFFSET + 2))}")"
+  expect "fixture $COUNT short input" "$EMPTY_OUTPUT" \
+    "$(call_slh_dsa_verify "${INPUT%??}")"
+  expect "fixture $COUNT long input" "$EMPTY_OUTPUT" \
+    "$(call_slh_dsa_verify "${INPUT}00")"
+done <"$INPUTS"
+expect "empty input" "$EMPTY_OUTPUT" "$(call_slh_dsa_verify 0x)"
+
+PRECOMPILE_ESTIMATE="$(cast estimate --rpc-url "$RPC_URL" "$SLH_DSA_VERIFY_ADDRESS" "$FIRST_INPUT")"
+EMPTY_ACCOUNT_ESTIMATE="$(cast estimate --rpc-url "$RPC_URL" "$EMPTY_ACCOUNT_ADDRESS" "$FIRST_INPUT")"
+echo "eth_estimateGas to SLH_DSA_VERIFY with fixture 0: $PRECOMPILE_ESTIMATE"
+echo "eth_estimateGas to empty account with same calldata: $EMPTY_ACCOUNT_ESTIMATE"
+
+expect "staticcall with $SLH_DSA_VERIFY_COST gas" "$VALID_OUTPUT" \
+  "$(cast call --rpc-url "$RPC_URL" "$CALLER_ADDRESS" "$(cast abi-encode 'f(uint256)' "$SLH_DSA_VERIFY_COST")" 2>&1)"
+UNDER_COST=$((SLH_DSA_VERIFY_COST - 1))
+if cast call --rpc-url "$RPC_URL" "$CALLER_ADDRESS" "$(cast abi-encode 'f(uint256)' "$UNDER_COST")" >/dev/null 2>&1; then
+  echo "FAIL staticcall with $UNDER_COST gas succeeded"
+  FAILURES=$((FAILURES + 1))
+else
+  echo "ok   staticcall with $UNDER_COST gas -> reverted"
+fi
+echo "eth_estimateGas caller contract: $(cast estimate --rpc-url "$RPC_URL" "$CALLER_ADDRESS" "$(cast abi-encode 'f(uint256)' "$SLH_DSA_VERIFY_COST")")"
+
+if [ "$FAILURES" -ne 0 ]; then
+  echo "$FAILURES check(s) failed"
+  exit 1
+fi
+echo "all checks passed"
