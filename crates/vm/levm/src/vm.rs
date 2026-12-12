@@ -22,7 +22,8 @@ use crate::{
     opcode_tracer::LevmOpcodeTracer,
     opcodes::OpCodeFn,
     precompiles::{
-        self, SIZE_PRECOMPILES_CANCUN, SIZE_PRECOMPILES_PRAGUE, SIZE_PRECOMPILES_PRE_CANCUN,
+        self, FEATURE_PRECOMPILES, SIZE_PRECOMPILES_CANCUN, SIZE_PRECOMPILES_PRAGUE,
+        SIZE_PRECOMPILES_PRE_CANCUN,
     },
     tracing::LevmCallTracer,
     validation_observer::{ApproveRejection, ValidationObserver},
@@ -125,12 +126,13 @@ impl Substate {
     /// (EIP-2929), exactly matching the addresses `Substate::initialize` used to pre-seed.
     ///
     /// Replicates the pre-seed *precisely* — the contiguous range `0x01..=max_for_fork` plus the
-    /// post-Osaka P256VERIFY address `0x100` — and is intentionally `vm_type`-independent, since
-    /// the old pre-seed was too. (Using `precompiles::is_precompile`, which gates `0x100` on L2
-    /// for any fork, would change L2 pre-Osaka warmth — a consensus difference, not an opt.)
+    /// post-Osaka P256VERIFY address `0x100` — plus active `FEATURE_PRECOMPILES`, and is
+    /// intentionally `vm_type`-independent, since the old pre-seed was too. (Using
+    /// `precompiles::is_precompile`, which gates `0x100` on L2 for any fork, would change L2
+    /// pre-Osaka warmth — a consensus difference, not an opt.)
     #[inline]
     fn is_warm_precompile(&self, address: &Address) -> bool {
-        // Fast reject: every pre-seeded precompile has 18 leading zero bytes (max is `0x01_00`),
+        // Fast reject: every pre-seeded precompile has 18 leading zero bytes (max is `0x01_fa`),
         // so real contract/EOA addresses bail out here, off the hot warmth path.
         if address.0[..18] != [0u8; 18] {
             return false;
@@ -141,7 +143,11 @@ impl Substate {
             f if f >= Fork::Cancun => SIZE_PRECOMPILES_CANCUN,
             _ => SIZE_PRECOMPILES_PRE_CANCUN,
         };
-        (n >= 1 && u64::from(n) <= max_contiguous) || (n == 0x100 && self.fork >= Fork::Osaka)
+        (n >= 1 && u64::from(n) <= max_contiguous)
+            || (n == 0x100 && self.fork >= Fork::Osaka)
+            || FEATURE_PRECOMPILES.iter().any(|precompile| {
+                precompile.address == *address && self.fork >= precompile.active_since_fork
+            })
     }
 
     /// Push a checkpoint that can be either reverted or committed. All data up to this point is
