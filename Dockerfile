@@ -47,6 +47,8 @@ COPY --link tooling/repl ./tooling/repl
 COPY --link tooling/monitor ./tooling/monitor
 COPY --link Cargo.toml Cargo.lock ./
 COPY --link .cargo ./.cargo
+COPY --link --from=fastfaest Cargo.toml /pq-work/Cargo.toml
+COPY --link --from=fastfaest bindings/rust/fastfaest /pq-work/bindings/rust/fastfaest
 
 RUN cargo chef prepare --recipe-path recipe.json
 
@@ -92,6 +94,8 @@ COPY --link tooling/repl ./tooling/repl
 COPY --link tooling/monitor ./tooling/monitor
 COPY --link Cargo.toml Cargo.lock ./
 COPY --link .cargo ./.cargo
+COPY --link --from=fastfaest Cargo.toml /pq-work/Cargo.toml
+COPY --link --from=fastfaest bindings/rust/fastfaest /pq-work/bindings/rust/fastfaest
 # Only these subdirs are referenced by include_str!/include_bytes! in workspace
 # crates; the rest of fixtures/ is test data not needed at build time.
 COPY --link fixtures/genesis ./fixtures/genesis

@@ -51,6 +51,7 @@ IMAGE := ethrex:$(TAG)
 GIT_SHA    := $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 GIT_BRANCH := $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)
 VERSION    := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+FASTFAEST_DIR ?= ../pq-work
 
 # Always invoke docker build; BuildKit's layer cache makes a no-op rebuild
 # sub-second, and GIT_SHA/VERSION are late-stage ARGs, so this keeps the baked
@@ -60,6 +61,7 @@ build-image: ## 🐳 Build the Docker image (override tag with TAG=foo)
 		--build-arg GIT_SHA=$(GIT_SHA) \
 		--build-arg GIT_BRANCH=$(GIT_BRANCH) \
 		--build-arg VERSION=$(VERSION) \
+		--build-context fastfaest=$(FASTFAEST_DIR) \
 		-t $(IMAGE) .
 
 run-image: build-image ## 🏃 Run the Docker image
