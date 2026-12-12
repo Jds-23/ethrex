@@ -23,6 +23,7 @@ strum = { version = "0.27.1", features = ["derive"] }
 rustc-hash.workspace = true
 rayon = { workspace = true, optional = true }
 fastfaest = { workspace = true, optional = true }
+slh-dsa = { workspace = true, optional = true }
 
 libssz = { workspace = true }
 
@@ -46,6 +47,7 @@ zisk = []
 rayon = ["dep:rayon"]
 secp256k1 = ["rayon"]
 faest = ["dep:fastfaest"]
+slh-dsa = ["dep:slh-dsa"]
 
 [lints.rust]
 unsafe_code = "warn"

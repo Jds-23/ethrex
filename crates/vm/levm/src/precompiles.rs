@@ -38,6 +38,17 @@ pub const FAEST_VERIFY_SIGNATURE_LENGTH: usize = fastfaest::SIGNATURE_LENGTH_BYT
 pub const FAEST_VERIFY_INPUT_LENGTH: usize =
     FAEST_VERIFY_PUBLIC_KEY_LENGTH + FAEST_VERIFY_MESSAGE_LENGTH + FAEST_VERIFY_SIGNATURE_LENGTH;
 
+#[cfg(feature = "slh-dsa")]
+pub const SLH_DSA_VERIFY_PUBLIC_KEY_LENGTH: usize = 32;
+#[cfg(feature = "slh-dsa")]
+pub const SLH_DSA_VERIFY_MESSAGE_LENGTH: usize = 32;
+#[cfg(feature = "slh-dsa")]
+pub const SLH_DSA_VERIFY_SIGNATURE_LENGTH: usize = 7856;
+#[cfg(feature = "slh-dsa")]
+pub const SLH_DSA_VERIFY_INPUT_LENGTH: usize = SLH_DSA_VERIFY_PUBLIC_KEY_LENGTH
+    + SLH_DSA_VERIFY_MESSAGE_LENGTH
+    + SLH_DSA_VERIFY_SIGNATURE_LENGTH;
+
 pub const BLS12_381_G1_MSM_PAIR_LENGTH: usize = 160;
 pub const BLS12_381_G2_MSM_PAIR_LENGTH: usize = 288;
 pub const BLS12_381_PAIRING_CHECK_PAIR_LENGTH: usize = 384;
@@ -69,6 +80,7 @@ const FP2_ZERO_MAPPED_TO_G2: [u8; 256] = [
     110, 154, 118, 170, 223, 92,
 ];
 
+#[derive(Clone, Copy)]
 pub struct Precompile {
     pub address: H160,
     pub name: &'static str,
@@ -246,10 +258,21 @@ pub const FAEST_VERIFY: Precompile = Precompile {
     active_since_fork: Hegota,
 };
 
-#[cfg(feature = "faest")]
-pub const FEATURE_PRECOMPILES: [Precompile; 1] = [FAEST_VERIFY];
-#[cfg(not(feature = "faest"))]
-pub const FEATURE_PRECOMPILES: [Precompile; 0] = [];
+pub const SLH_DSA_VERIFY: Precompile = Precompile {
+    address: H160([
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x01, 0xfb,
+    ]),
+    name: "SLH_DSA_VERIFY",
+    active_since_fork: Hegota,
+};
+
+pub const FEATURE_PRECOMPILES: &[Precompile] = &[
+    #[cfg(feature = "faest")]
+    FAEST_VERIFY,
+    #[cfg(feature = "slh-dsa")]
+    SLH_DSA_VERIFY,
+];
 
 /// EXECUTE precompile address (0x0101) for Native Rollups (EIP-8079).
 /// Active only on L1 at or above `Fork::LStar`. The L1-only + LStar gate is
@@ -293,7 +316,7 @@ pub const PRECOMPILES: [Precompile; 18] = [
 pub fn precompiles_for_fork(fork: Fork) -> impl Iterator<Item = Precompile> {
     PRECOMPILES
         .into_iter()
-        .chain(FEATURE_PRECOMPILES)
+        .chain(FEATURE_PRECOMPILES.iter().copied())
         .filter(move |precompile| precompile.active_since_fork <= fork)
 }
 
@@ -384,6 +407,13 @@ pub fn execute_precompile(
         {
             precompiles[u16::from_be_bytes([FAEST_VERIFY.address.0[18], FAEST_VERIFY.address.0[19]])
                 as usize] = Some(faest_verify as PrecompileFn);
+        }
+        #[cfg(feature = "slh-dsa")]
+        {
+            precompiles[u16::from_be_bytes([
+                SLH_DSA_VERIFY.address.0[18],
+                SLH_DSA_VERIFY.address.0[19],
+            ]) as usize] = Some(slh_dsa_verify as PrecompileFn);
         }
         precompiles
     };
@@ -1132,6 +1162,49 @@ pub fn faest_verify(
     assert_eq!(signature.len(), FAEST_VERIFY_SIGNATURE_LENGTH);
 
     if fastfaest::verify(public_key, message, signature) {
+        const RESULT: [u8; 32] = [
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 1,
+        ];
+        Ok(Bytes::from_static(&RESULT))
+    } else {
+        Ok(Bytes::new())
+    }
+}
+
+#[cfg(feature = "slh-dsa")]
+pub fn slh_dsa_verify(
+    calldata: &Bytes,
+    gas_remaining: &mut u64,
+    _fork: Fork,
+    _crypto: &dyn Crypto,
+) -> Result<Bytes, VMError> {
+    increase_precompile_consumed_gas(gas_cost::SLH_DSA_VERIFY_COST, gas_remaining)
+        .map_err(|_| PrecompileError::NotEnoughGas)?;
+
+    if calldata.len() != SLH_DSA_VERIFY_INPUT_LENGTH {
+        return Ok(Bytes::new());
+    }
+
+    let (public_key, rest) = calldata
+        .split_at_checked(SLH_DSA_VERIFY_PUBLIC_KEY_LENGTH)
+        .ok_or(InternalError::Slicing)?;
+    let (message, signature) = rest
+        .split_at_checked(SLH_DSA_VERIFY_MESSAGE_LENGTH)
+        .ok_or(InternalError::Slicing)?;
+    assert_eq!(signature.len(), SLH_DSA_VERIFY_SIGNATURE_LENGTH);
+
+    let (Ok(verifying_key), Ok(signature)) = (
+        slh_dsa::VerifyingKey::<slh_dsa::Sha2_128s>::try_from(public_key),
+        slh_dsa::Signature::<slh_dsa::Sha2_128s>::try_from(signature),
+    ) else {
+        return Ok(Bytes::new());
+    };
+
+    if verifying_key
+        .try_verify_with_context(message, &[], &signature)
+        .is_ok()
+    {
         const RESULT: [u8; 32] = [
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 1,

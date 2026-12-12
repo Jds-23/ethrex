@@ -80,7 +80,7 @@ path = "./lib.rs"
 
 [features]
 debug = ["ethrex-vm/debug"]
-default = ["rocksdb", "c-kzg", "secp256k1", "metrics", "jemalloc", "dev", "faest"]
+default = ["rocksdb", "c-kzg", "secp256k1", "metrics", "jemalloc", "dev", "faest", "slh-dsa"]
 dev = ["dep:ethrex-dev"]
 secp256k1 = [
   "ethrex-vm/secp256k1",
@@ -126,6 +126,7 @@ risc0 = ["ethrex-l2-prover/risc0", "ethrex-l2/risc0"]
 
 perf_opcode_timings = ["ethrex-vm/perf_opcode_timings"]
 faest = ["ethrex-vm/faest"]
+slh-dsa = ["ethrex-vm/slh-dsa"]
 cpu_profiling = ["dep:pprof"]
 
 [build-dependencies]

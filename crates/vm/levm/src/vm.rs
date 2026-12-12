@@ -132,7 +132,7 @@ impl Substate {
     /// pre-Osaka warmth — a consensus difference, not an opt.)
     #[inline]
     fn is_warm_precompile(&self, address: &Address) -> bool {
-        // Fast reject: every pre-seeded precompile has 18 leading zero bytes (max is `0x01_fa`),
+        // Fast reject: every pre-seeded precompile has 18 leading zero bytes (max is `0x01_fb`),
         // so real contract/EOA addresses bail out here, off the hot warmth path.
         if address.0[..18] != [0u8; 18] {
             return false;

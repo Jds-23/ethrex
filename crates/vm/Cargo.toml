@@ -45,6 +45,7 @@ zisk = ["ethrex-levm/zisk", "ethrex-common/zisk"]
 openvm = ["ethrex-levm/openvm", "ethrex-common/openvm"]
 perf_opcode_timings = ["ethrex-levm/perf_opcode_timings"]
 faest = ["ethrex-levm/faest"]
+slh-dsa = ["ethrex-levm/slh-dsa"]
 
 debug = ["ethrex-levm/debug"]
 
